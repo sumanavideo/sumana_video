@@ -27,13 +27,9 @@ function VideoThumb({
 
   if (stage === "placeholder") {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#1b1b1b] via-[#101010] to-[#070707] flex flex-col items-center justify-center gap-1.5 select-none">
-        <Film className={compact ? "w-5 h-5 text-neutral-500" : "w-7 h-7 text-neutral-500"} />
-        <span
-          className={`font-mono tracking-widest text-neutral-400 ${
-            compact ? "text-[10px]" : "text-xs"
-          }`}
-        >
+      <div className="w-full h-full bg-gradient-to-br from-[#191919] via-[#101010] to-[#080808] flex flex-col items-center justify-center gap-1 select-none">
+        <Film className={compact ? "w-4 h-4 text-neutral-500" : "w-5 h-5 text-neutral-500"} />
+        <span className="font-mono text-[10px] tracking-widest text-neutral-500">
           {String(index + 1).padStart(2, "0")}
         </span>
       </div>
@@ -51,7 +47,7 @@ function VideoThumb({
       alt={video.title}
       loading="lazy"
       onError={() => setStage((s) => (s === "local" ? "drive" : "placeholder"))}
-      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+      className="w-full h-full object-cover"
     />
   );
 }
@@ -117,36 +113,40 @@ export default function LibraryApp() {
   const activeVideo = activeIndex !== null ? videos[activeIndex] ?? null : null;
   const hasNext = activeIndex !== null && activeIndex < videos.length - 1;
 
+  const openVideo = (idx: number) => {
+    setActiveIndex(idx);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const handleClosePlayer = () => {
     refreshResumeProgress(videos);
     setActiveIndex(null);
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   return (
-    <div className="min-h-dvh w-full bg-black text-white flex justify-center overflow-x-hidden">
-      {/* Permanent Mobile-First App Shell (430px centered on laptop/PC) */}
-      <div className="w-full max-w-[430px] min-h-dvh bg-[#060606] sm:border-x sm:border-white/10 flex flex-col relative">
-        {/* Top App Bar */}
-        <header className="sticky top-0 z-40 h-14 px-4 bg-[#060606]/85 backdrop-blur-xl border-b border-white/10 flex items-center justify-between">
+    <div className="min-h-screen w-full bg-black text-white flex justify-center">
+      {/* Permanent Mobile App Frame (430px centered on laptop/PC) */}
+      <div className="w-full max-w-[430px] min-h-screen bg-[#080808] sm:border-x sm:border-white/10 flex flex-col">
+        {/* Compact YouTube-Style Top Bar */}
+        <header className="sticky top-0 z-40 h-12 px-3.5 bg-[#080808]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between">
           {activeVideo ? (
             <button
+              type="button"
               onClick={handleClosePlayer}
-              className="flex items-center gap-2 text-sm font-medium text-white active:scale-95 transition"
+              className="flex items-center gap-2 text-[13px] font-medium text-white active:scale-95 transition"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Library</span>
             </button>
           ) : (
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-white text-black flex items-center justify-center">
-                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            <div className="flex items-center gap-2">
+              <div className="w-6 h-5 rounded-[5px] bg-white text-black flex items-center justify-center">
+                <Play className="w-3 h-3 fill-current ml-0.5" />
               </div>
-              <div className="leading-tight">
-                <h1 className="text-sm font-semibold tracking-tight text-white">Sumana</h1>
-                <p className="text-[10px] font-mono text-neutral-500">
-                  {loading ? "SYNCING" : `${videos.length} VIDEOS`}
-                </p>
-              </div>
+              <span className="text-[15px] font-semibold tracking-tight text-white">
+                Sumana
+              </span>
             </div>
           )}
 
@@ -157,9 +157,10 @@ export default function LibraryApp() {
             </span>
           ) : (
             <button
+              type="button"
               onClick={() => fetchVideos(true)}
               disabled={refreshing}
-              className="p-2 rounded-full bg-white/5 border border-white/10 text-neutral-200 hover:bg-white/10 active:scale-90 transition"
+              className="p-1.5 rounded-full text-neutral-300 hover:bg-white/10 active:scale-90 transition"
               aria-label="Refresh videos"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
@@ -167,11 +168,11 @@ export default function LibraryApp() {
           )}
         </header>
 
-        {/* Main Content */}
+        {/* Watch View */}
         {activeVideo ? (
-          <main className="flex-1 flex flex-col animate-view-in">
+          <main className="flex-1 flex flex-col animate-fade-in">
             {/* Pinned Player */}
-            <div className="sticky top-14 z-30 bg-black border-b border-white/10">
+            <div className="sticky top-12 z-30 bg-black border-b border-white/10">
               <VideoPlayer
                 video={activeVideo}
                 dataSaver={dataSaver}
@@ -183,72 +184,59 @@ export default function LibraryApp() {
               />
             </div>
 
-            {/* Now Playing Info */}
-            <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-semibold tracking-tight text-white">
-                  {activeVideo.title}
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5 font-mono">
-                  {activeVideo.durationMs
-                    ? formatTime(activeVideo.durationMs / 1000)
-                    : "Stream"}
-                  {" · "}
-                  {activeVideo.variants.length} qualities
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-white text-black text-[10px] font-semibold tracking-wide uppercase">
-                Playing
-              </span>
+            {/* Video Title Bar */}
+            <div className="px-3.5 py-3 border-b border-white/10">
+              <h1 className="text-[15px] font-semibold leading-snug text-white">
+                {activeVideo.title}
+              </h1>
+              <p className="text-[11px] text-neutral-400 mt-0.5">
+                Sumana · {activeVideo.durationMs ? formatTime(activeVideo.durationMs / 1000) : "Video"} · {activeVideo.variants.length} qualities
+              </p>
             </div>
 
-            {/* Playlist Queue (1 -> 2 -> 3 -> 4) */}
-            <section className="px-4 py-4 space-y-2.5 flex-1">
-              <p className="text-[11px] font-mono uppercase tracking-widest text-neutral-500">
-                Playlist · 1 to {videos.length}
+            {/* Up Next Queue (1 -> 2 -> 3 -> 4) */}
+            <section className="px-3.5 py-3 space-y-2.5 pb-10">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+                Up next
               </p>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {videos.map((item, idx) => {
                   const isCurrent = idx === activeIndex;
                   return (
                     <button
+                      type="button"
                       key={item.key}
-                      onClick={() => setActiveIndex(idx)}
-                      className={`group w-full flex items-center gap-3 p-2 rounded-2xl border text-left transition-all active:scale-[0.98] ${
+                      onClick={() => openVideo(idx)}
+                      className={`w-full flex items-start gap-2.5 p-1.5 rounded-xl text-left transition active:scale-[0.985] ${
                         isCurrent
-                          ? "bg-white/10 border-white/30"
-                          : "bg-[#0e0e0e] border-white/5 hover:border-white/15"
+                          ? "bg-white/10 ring-1 ring-white/20"
+                          : "hover:bg-white/5"
                       }`}
                     >
-                      <div className="relative w-28 aspect-video rounded-xl overflow-hidden bg-[#161616] shrink-0">
+                      <div className="relative w-32 aspect-video rounded-lg overflow-hidden bg-[#141414] shrink-0">
                         <VideoThumb video={item} index={idx} compact />
                         {item.durationMs > 0 && (
-                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
+                          <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white leading-none">
                             {formatTime(item.durationMs / 1000)}
                           </span>
                         )}
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-mono text-neutral-500">
-                            {String(idx + 1).padStart(2, "0")}
-                          </span>
-                          <p className="text-sm font-medium text-white truncate">
-                            {item.title}
-                          </p>
-                        </div>
-                        <p className="text-[11px] text-neutral-500 mt-1">
-                          {isCurrent ? "Now playing" : "Tap to play"}
+                      <div className="min-w-0 flex-1 pt-0.5">
+                        <p className="text-[13px] font-medium text-white truncate">
+                          {item.title}
+                        </p>
+                        <p className="text-[11px] text-neutral-400 mt-0.5">
+                          Part {idx + 1} · {isCurrent ? "Playing" : `${item.variants.length} qualities`}
                         </p>
                       </div>
 
                       {isCurrent && (
-                        <div className="flex items-end gap-[2px] h-3.5 pr-1.5">
-                          <span className="w-[2.5px] h-full bg-white rounded-full animate-eq-1" />
-                          <span className="w-[2.5px] h-full bg-white rounded-full animate-eq-2" />
-                          <span className="w-[2.5px] h-full bg-white rounded-full animate-eq-3" />
+                        <div className="flex items-end gap-[2px] h-3 self-center pr-1">
+                          <span className="w-[2px] h-full bg-white rounded-full animate-eq-1" />
+                          <span className="w-[2px] h-full bg-white rounded-full animate-eq-2" />
+                          <span className="w-[2px] h-full bg-white rounded-full animate-eq-3" />
                         </div>
                       )}
                     </button>
@@ -258,14 +246,15 @@ export default function LibraryApp() {
             </section>
           </main>
         ) : (
-          /* Default Home Screen: Play Nothing, Show Only 4 Video Cards */
-          <main className="flex-1 px-4 py-4 space-y-4">
+          /* Home Feed: Clean YouTube Mobile Cards (Play Nothing by Default) */
+          <main className="flex-1 pb-10">
             {error && (
-              <div className="p-4 rounded-2xl bg-[#111111] border border-white/15 text-center space-y-3 animate-fade-in">
+              <div className="m-3.5 p-3.5 rounded-xl bg-[#121212] border border-white/15 text-center space-y-2.5 animate-fade-in">
                 <p className="text-xs text-neutral-300">{error}</p>
                 <button
+                  type="button"
                   onClick={() => fetchVideos(true)}
-                  className="px-4 py-2 rounded-xl bg-white text-black text-xs font-semibold active:scale-95 transition"
+                  className="px-4 py-1.5 rounded-lg bg-white text-black text-xs font-semibold active:scale-95 transition"
                 >
                   Retry
                 </button>
@@ -273,56 +262,44 @@ export default function LibraryApp() {
             )}
 
             {loading ? (
-              <div className="space-y-4">
+              <div className="divide-y divide-white/5">
                 {[0, 1, 2, 3].map((n) => (
-                  <div key={n} className="space-y-2.5">
-                    <div className="w-full aspect-video rounded-2xl skeleton-shimmer" />
-                    <div className="flex items-center justify-between px-1">
-                      <div className="h-3.5 w-24 rounded skeleton-shimmer" />
-                      <div className="h-3 w-14 rounded skeleton-shimmer" />
+                  <div key={n} className="pb-4">
+                    <div className="w-full aspect-video skeleton-shimmer" />
+                    <div className="flex items-center gap-2.5 px-3.5 pt-2.5">
+                      <div className="w-8 h-8 rounded-full skeleton-shimmer shrink-0" />
+                      <div className="space-y-1.5 flex-1">
+                        <div className="h-3.5 w-32 rounded skeleton-shimmer" />
+                        <div className="h-2.5 w-24 rounded skeleton-shimmer" />
+                      </div>
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="space-y-4 pb-8">
+              <div className="space-y-5 pt-2">
                 {videos.map((video, idx) => {
                   const pct = resumeMap[video.key] || 0;
                   return (
                     <button
+                      type="button"
                       key={video.key}
-                      onClick={() => setActiveIndex(idx)}
-                      style={{ animationDelay: `${idx * 75}ms` }}
-                      className="group w-full text-left block animate-fade-up active:scale-[0.985] transition-transform"
+                      onClick={() => openVideo(idx)}
+                      style={{ animationDelay: `${idx * 60}ms` }}
+                      className="w-full text-left block animate-fade-up active:opacity-85 transition"
                     >
-                      <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-[#121212] border border-white/10">
+                      {/* Clean Edge-to-Edge YouTube Thumbnail (No oversized center play icon) */}
+                      <div className="relative w-full aspect-video bg-[#141414] overflow-hidden">
                         <VideoThumb video={video} index={idx} />
 
-                        {/* Subtle bottom gradient */}
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
-
-                        {/* Episode Badge */}
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm border border-white/15 text-[10px] font-mono text-neutral-200">
-                          {String(idx + 1).padStart(2, "0")}
-                        </span>
-
-                        {/* Center Play Glyph */}
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <div className="w-12 h-12 rounded-full bg-white/90 text-black flex items-center justify-center shadow-lg transition-transform duration-300 group-hover:scale-110">
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          </div>
-                        </div>
-
-                        {/* Duration */}
                         {video.durationMs > 0 && (
-                          <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[11px] font-mono text-white">
+                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[11px] font-mono text-white leading-none">
                             {formatTime(video.durationMs / 1000)}
                           </span>
                         )}
 
-                        {/* Resume Bar */}
                         {pct > 0 && (
-                          <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+                          <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
                             <div
                               className="h-full bg-white"
                               style={{ width: `${pct}%` }}
@@ -331,13 +308,19 @@ export default function LibraryApp() {
                         )}
                       </div>
 
-                      <div className="mt-2.5 px-1 flex items-center justify-between">
-                        <h2 className="text-sm font-semibold tracking-tight text-white">
-                          {video.title}
-                        </h2>
-                        <span className="text-[11px] font-mono text-neutral-500">
-                          {video.variants.length} resolutions
-                        </span>
+                      {/* YouTube Mobile Metadata Row */}
+                      <div className="px-3.5 pt-2.5 flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-full bg-[#1a1a1a] border border-white/10 flex items-center justify-center text-[11px] font-mono text-neutral-300 shrink-0">
+                          {String(idx + 1).padStart(2, "0")}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h2 className="text-[14px] font-medium leading-snug text-white truncate">
+                            {video.title}
+                          </h2>
+                          <p className="text-[11px] text-neutral-400 mt-0.5">
+                            Sumana · {video.variants.length} qualities · 360p default
+                          </p>
+                        </div>
                       </div>
                     </button>
                   );
