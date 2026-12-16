@@ -422,7 +422,7 @@ export default function VideoPlayer({
         }}
       />
 
-      {/* Gesture Surface (touch-pan-y allows Chrome vertical page scrolling) */}
+      {/* Gesture Surface */}
       <div onClick={handleSurfaceClick} className="absolute inset-0 z-10 touch-pan-y" />
 
       {/* Double-Tap Seek Ripple */}
@@ -489,7 +489,7 @@ export default function VideoPlayer({
         </button>
       )}
 
-      {/* YouTube-Style Top Overlay (Quality badge left, Settings gear top-right) */}
+      {/* Top Overlay */}
       {!isLocked && showControls && !streamError && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -516,7 +516,7 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* YouTube-Style Compact Center Controls */}
+      {/* Compact Center Controls */}
       {!isLocked && showControls && !streamError && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-7 animate-fade-in">
           <button
@@ -561,7 +561,7 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* YouTube-Style Compact Bottom Controls & Scrubber */}
+      {/* Compact Bottom Controls & Scrubber */}
       {!isLocked && showControls && !streamError && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -622,7 +622,6 @@ export default function VideoPlayer({
             </div>
           </div>
 
-          {/* Bottom Timeline Scrubber */}
           <div className="relative flex items-center h-4">
             <div className="absolute inset-x-0 h-[2.5px] rounded-full bg-white/25 overflow-hidden">
               <div
@@ -652,7 +651,7 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* Settings Sheet (Rendered INSIDE containerRef so it works in Fullscreen too) */}
+      {/* Settings Sheet (Works in Portrait & Fullscreen) */}
       {settingsMenu !== "closed" && (
         <div
           onClick={(e) => {
