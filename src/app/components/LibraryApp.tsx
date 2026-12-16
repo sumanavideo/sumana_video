@@ -115,13 +115,13 @@ export default function LibraryApp() {
 
   const openVideo = (idx: number) => {
     setActiveIndex(idx);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo(0, 0);
   };
 
   const handleClosePlayer = () => {
     refreshResumeProgress(videos);
     setActiveIndex(null);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    window.scrollTo(0, 0);
   };
 
   return (
@@ -190,7 +190,11 @@ export default function LibraryApp() {
                 {activeVideo.title}
               </h1>
               <p className="text-[11px] text-neutral-400 mt-0.5">
-                Sumana · {activeVideo.durationMs ? formatTime(activeVideo.durationMs / 1000) : "Video"} · {activeVideo.variants.length} qualities
+                Sumana ·{" "}
+                {activeVideo.durationMs
+                  ? formatTime(activeVideo.durationMs / 1000)
+                  : "Video"}{" "}
+                · {activeVideo.variants.length} qualities
               </p>
             </div>
 
@@ -228,7 +232,8 @@ export default function LibraryApp() {
                           {item.title}
                         </p>
                         <p className="text-[11px] text-neutral-400 mt-0.5">
-                          Part {idx + 1} · {isCurrent ? "Playing" : `${item.variants.length} qualities`}
+                          Part {idx + 1} ·{" "}
+                          {isCurrent ? "Playing" : `${item.variants.length} qualities`}
                         </p>
                       </div>
 
@@ -288,7 +293,6 @@ export default function LibraryApp() {
                       style={{ animationDelay: `${idx * 60}ms` }}
                       className="w-full text-left block animate-fade-up active:opacity-85 transition"
                     >
-                      {/* Clean Edge-to-Edge YouTube Thumbnail (No oversized center play icon) */}
                       <div className="relative w-full aspect-video bg-[#141414] overflow-hidden">
                         <VideoThumb video={video} index={idx} />
 
@@ -308,7 +312,6 @@ export default function LibraryApp() {
                         )}
                       </div>
 
-                      {/* YouTube Mobile Metadata Row */}
                       <div className="px-3.5 pt-2.5 flex items-start gap-2.5">
                         <div className="w-8 h-8 rounded-full bg-[#1a1a1a] border border-white/10 flex items-center justify-center text-[11px] font-mono text-neutral-300 shrink-0">
                           {String(idx + 1).padStart(2, "0")}
