@@ -89,7 +89,6 @@ export default function VideoPlayer({
       const exact = qualityOptions.find((q) => q.label === tierLabel && q.variant);
       if (exact?.variant) return { label: exact.label, variant: exact.variant };
 
-      // Fallback order centered around 360p or 240p
       const fallbackOrder =
         tierLabel === "240p"
           ? ["240p", "360p", "480p", "720p", "1080p"]
@@ -132,7 +131,6 @@ export default function VideoPlayer({
     label: string;
   } | null>(null);
 
-  // Reset cleanly whenever switching to another video (1 -> 2 -> 3 -> 4)
   useEffect(() => {
     const resolved = resolveVariantForTier(dataSaver ? "240p" : "360p");
     setSelectedQuality(resolved.label);
@@ -149,7 +147,6 @@ export default function VideoPlayer({
     pendingSeekRef.current = { time: saved > 3 ? saved : 0, rate: playbackRate, play: true };
   }, [video.key]);
 
-  // Persist watch progress
   useEffect(() => {
     if (currentTime <= 2) return;
     const t = setTimeout(() => {
@@ -159,22 +156,29 @@ export default function VideoPlayer({
   }, [currentTime, video.key]);
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const doc = document as Document & { webkitFullscreenElement?: Element };
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
     document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
   }, []);
 
   const resetHideTimer = useCallback(() => {
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     setShowControls(true);
     if (isPlaying && settingsMenu === "closed") {
-      hideTimerRef.current = setTimeout(() => setShowControls(false), 2800);
+      hideTimerRef.current = setTimeout(() => setShowControls(false), 2600);
     }
   }, [isPlaying, settingsMenu]);
 
   useEffect(() => {
     if (isPlaying && settingsMenu === "closed") {
-      hideTimerRef.current = setTimeout(() => setShowControls(false), 2800);
+      hideTimerRef.current = setTimeout(() => setShowControls(false), 2600);
     } else {
       setShowControls(true);
     }
@@ -223,7 +227,7 @@ export default function VideoPlayer({
         side: delta < 0 ? "left" : "right",
         label: `${Math.abs(delta)}s`,
       });
-      setTimeout(() => setSeekRipple(null), 500);
+      setTimeout(() => setSeekRipple(null), 450);
       resetHideTimer();
     },
     [duration, resetHideTimer]
@@ -234,25 +238,52 @@ export default function VideoPlayer({
     if (!el) return;
     el.muted = !el.muted;
     setIsMuted(el.muted);
-  }, []);
+    resetHideTimer();
+  }, [resetHideTimer]);
 
   const toggleFullscreen = useCallback(async () => {
-    const node = containerRef.current;
+    const node = containerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> })
+      | null;
+    const videoEl = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+
     if (!node) return;
+    setSettingsMenu("closed");
+
+    const activeFs = doc.fullscreenElement || doc.webkitFullscreenElement;
     try {
-      if (!document.fullscreenElement) {
-        await node.requestFullscreen();
+      if (!activeFs) {
+        if (node.requestFullscreen) {
+          await node.requestFullscreen();
+        } else if (node.webkitRequestFullscreen) {
+          await node.webkitRequestFullscreen();
+        } else if (videoEl?.webkitEnterFullscreen) {
+          videoEl.webkitEnterFullscreen();
+          return;
+        }
         const orientation = screen.orientation as unknown as {
           lock?: (o: string) => Promise<void>;
         };
-        await orientation?.lock?.("landscape").catch(() => {});
+        orientation?.lock?.("landscape").catch(() => {});
       } else {
-        await document.exitFullscreen();
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
         const orientation = screen.orientation as unknown as { unlock?: () => void };
         orientation?.unlock?.();
       }
     } catch {
-      // Safe fallback
+      if (videoEl?.webkitEnterFullscreen) {
+        videoEl.webkitEnterFullscreen();
+      }
     }
   }, []);
 
@@ -295,11 +326,11 @@ export default function VideoPlayer({
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / rect.width;
     const side: "left" | "right" | "center" =
-      ratio < 0.32 ? "left" : ratio > 0.68 ? "right" : "center";
+      ratio < 0.3 ? "left" : ratio > 0.7 ? "right" : "center";
     const now = Date.now();
 
     if (
-      now - lastTapRef.current.time < 280 &&
+      now - lastTapRef.current.time < 260 &&
       lastTapRef.current.side === side &&
       side !== "center"
     ) {
@@ -313,7 +344,7 @@ export default function VideoPlayer({
     if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
     tapTimerRef.current = setTimeout(() => {
       setShowControls((prev) => !prev);
-    }, 220);
+    }, 200);
   };
 
   const selectSpeed = (rate: number) => {
@@ -340,306 +371,325 @@ export default function VideoPlayer({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <>
-      <div
-        ref={containerRef}
-        onMouseMove={resetHideTimer}
-        className="relative w-full aspect-video bg-black overflow-hidden select-none"
-      >
-        <video
-          key={activeVariant.id}
-          ref={videoRef}
-          src={getDirectStreamUrl(activeVariant.id)}
-          playsInline
-          preload={dataSaver ? "none" : "metadata"}
-          className="w-full h-full bg-black object-contain"
-          onLoadedMetadata={(e) => {
-            const el = e.currentTarget;
-            setDuration(el.duration || duration);
-            el.muted = isMuted;
-            if (pendingSeekRef.current) {
-              const { time, rate, play } = pendingSeekRef.current;
-              el.playbackRate = rate;
-              if (time > 0 && time < el.duration - 2) el.currentTime = time;
-              if (play) el.play().catch(() => {});
-              pendingSeekRef.current = null;
-            }
-          }}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onProgress={(e) => {
-            const el = e.currentTarget;
-            if (el.buffered.length > 0 && el.duration > 0) {
-              const end = el.buffered.end(el.buffered.length - 1);
-              setBufferedPct(Math.min(100, (end / el.duration) * 100));
-            }
-          }}
-          onPlay={() => {
-            setIsPlaying(true);
-            setIsBuffering(false);
-          }}
-          onPause={() => setIsPlaying(false)}
-          onWaiting={() => setIsBuffering(true)}
-          onCanPlay={() => setIsBuffering(false)}
-          onEnded={() => {
-            localStorage.removeItem(`vp_pos_${video.key}`);
-            if (hasNext) onNext();
-          }}
-          onError={() => {
-            setIsBuffering(false);
-            setStreamError("Unable to load stream. Check your network or switch quality.");
-          }}
-        />
+    <div
+      ref={containerRef}
+      onMouseMove={resetHideTimer}
+      className={`relative bg-black overflow-hidden select-none ${
+        isFullscreen ? "w-screen h-screen" : "w-full aspect-video"
+      }`}
+    >
+      <video
+        key={activeVariant.id}
+        ref={videoRef}
+        src={getDirectStreamUrl(activeVariant.id)}
+        playsInline
+        preload={dataSaver ? "none" : "metadata"}
+        className="w-full h-full bg-black object-contain"
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          setDuration(el.duration || duration);
+          el.muted = isMuted;
+          if (pendingSeekRef.current) {
+            const { time, rate, play } = pendingSeekRef.current;
+            el.playbackRate = rate;
+            if (time > 0 && time < el.duration - 2) el.currentTime = time;
+            if (play) el.play().catch(() => {});
+            pendingSeekRef.current = null;
+          }
+        }}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onProgress={(e) => {
+          const el = e.currentTarget;
+          if (el.buffered.length > 0 && el.duration > 0) {
+            const end = el.buffered.end(el.buffered.length - 1);
+            setBufferedPct(Math.min(100, (end / el.duration) * 100));
+          }
+        }}
+        onPlay={() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onWaiting={() => setIsBuffering(true)}
+        onCanPlay={() => setIsBuffering(false)}
+        onEnded={() => {
+          localStorage.removeItem(`vp_pos_${video.key}`);
+          if (hasNext) onNext();
+        }}
+        onError={() => {
+          setIsBuffering(false);
+          setStreamError("Unable to load stream. Switch quality or retry.");
+        }}
+      />
 
-        {/* Gesture Surface */}
-        <div onClick={handleSurfaceClick} className="absolute inset-0 z-10" />
+      {/* Gesture Surface (touch-pan-y allows Chrome vertical page scrolling) */}
+      <div onClick={handleSurfaceClick} className="absolute inset-0 z-10 touch-pan-y" />
 
-        {/* Double-Tap Seek Ripple */}
-        {seekRipple && (
-          <div
-            key={seekRipple.id}
-            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center w-20 h-20 rounded-full bg-white/15 backdrop-blur-md text-white animate-pop-burst ${
-              seekRipple.side === "left" ? "left-7" : "right-7"
+      {/* Double-Tap Seek Ripple */}
+      {seekRipple && (
+        <div
+          key={seekRipple.id}
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center w-14 h-14 rounded-full bg-black/55 backdrop-blur-sm text-white animate-pop-burst ${
+            seekRipple.side === "left" ? "left-6" : "right-6"
+          }`}
+        >
+          {seekRipple.side === "left" ? (
+            <RotateCcw className="w-4 h-4 mb-0.5" />
+          ) : (
+            <RotateCw className="w-4 h-4 mb-0.5" />
+          )}
+          <span className="text-[10px] font-medium">
+            {seekRipple.side === "left" ? `-${seekRipple.label}` : `+${seekRipple.label}`}
+          </span>
+        </div>
+      )}
+
+      {/* Compact Buffering Spinner */}
+      {isBuffering && !streamError && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/20">
+          <Loader2 className="w-7 h-7 text-white/90 animate-spin" />
+        </div>
+      )}
+
+      {/* Stream Error Overlay */}
+      {streamError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/90 animate-fade-in">
+          <div className="max-w-xs w-full bg-[#121212] border border-white/15 rounded-xl p-3.5 text-center space-y-2.5">
+            <p className="text-xs text-neutral-300">{streamError}</p>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setStreamError(null);
+                setIsBuffering(true);
+                videoRef.current?.load();
+                videoRef.current?.play().catch(() => {});
+              }}
+              className="w-full py-2 rounded-lg bg-white text-black text-xs font-semibold active:scale-95 transition"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Screen Lock Pill */}
+      {isLocked && showControls && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsLocked(false);
+            resetHideTimer();
+          }}
+          className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/80 border border-white/25 text-[11px] font-medium text-white animate-fade-in active:scale-95 transition"
+        >
+          <Unlock className="w-3 h-3" />
+          Unlock
+        </button>
+      )}
+
+      {/* YouTube-Style Top Overlay (Quality badge left, Settings gear top-right) */}
+      {!isLocked && showControls && !streamError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-2.5 pt-2 pb-5 bg-gradient-to-b from-black/70 to-transparent animate-fade-in"
+        >
+          <span className="px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-mono text-neutral-200">
+            {selectedQuality}
+            {dataSaver ? " · SAVER" : ""}
+          </span>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSettingsMenu((m) => (m === "closed" ? "main" : "closed"));
+            }}
+            className={`p-1.5 rounded-full text-white hover:bg-white/15 active:scale-90 transition-transform duration-200 ${
+              settingsMenu !== "closed" ? "rotate-90 bg-white/15" : ""
             }`}
+            aria-label="Settings"
           >
-            {seekRipple.side === "left" ? (
-              <RotateCcw className="w-5 h-5 mb-0.5" />
+            <Settings className="w-[17px] h-[17px]" />
+          </button>
+        </div>
+      )}
+
+      {/* YouTube-Style Compact Center Controls */}
+      {!isLocked && showControls && !streamError && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-7 animate-fade-in">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              seekBy(-10);
+            }}
+            className="pointer-events-auto w-9 h-9 rounded-full bg-black/45 text-white flex items-center justify-center active:scale-90 transition"
+            aria-label="Rewind 10 seconds"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            className="pointer-events-auto w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center active:scale-90 transition"
+            aria-label={isPlaying ? "Pause" : "Play"}
+          >
+            {isPlaying ? (
+              <Pause className="w-5 h-5 fill-current" />
             ) : (
-              <RotateCw className="w-5 h-5 mb-0.5" />
+              <Play className="w-5 h-5 fill-current ml-0.5" />
             )}
-            <span className="text-[11px] font-semibold tracking-tight">
-              {seekRipple.side === "left" ? `-${seekRipple.label}` : `+${seekRipple.label}`}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              seekBy(10);
+            }}
+            className="pointer-events-auto w-9 h-9 rounded-full bg-black/45 text-white flex items-center justify-center active:scale-90 transition"
+            aria-label="Forward 10 seconds"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* YouTube-Style Compact Bottom Controls & Scrubber */}
+      {!isLocked && showControls && !streamError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-6 pb-1.5 px-2.5 animate-fade-in"
+        >
+          <div className="flex items-center justify-between text-white mb-0.5">
+            <span className="text-[11px] font-mono text-neutral-100 pl-0.5">
+              {formatTime(currentTime)} <span className="text-neutral-400">/</span>{" "}
+              {formatTime(duration)}
             </span>
-          </div>
-        )}
 
-        {/* Buffering Spinner */}
-        {isBuffering && !streamError && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/25">
-            <Loader2 className="w-9 h-9 text-white animate-spin" />
-          </div>
-        )}
-
-        {/* Stream Error Overlay */}
-        {streamError && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-black/90 animate-fade-in">
-            <div className="max-w-xs w-full bg-[#111111] border border-white/15 rounded-2xl p-4 text-center space-y-3">
-              <p className="text-xs text-neutral-300 leading-relaxed">{streamError}</p>
+            <div className="flex items-center gap-0.5">
               <button
-                onClick={() => {
-                  setStreamError(null);
-                  setIsBuffering(true);
-                  videoRef.current?.load();
-                  videoRef.current?.play().catch(() => {});
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMute();
                 }}
-                className="w-full py-2.5 rounded-xl bg-white text-black text-xs font-semibold active:scale-95 transition"
+                className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
+                aria-label={isMuted ? "Unmute" : "Mute"}
               >
-                Retry Stream
+                {isMuted ? (
+                  <VolumeX className="w-4 h-4 text-neutral-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+
+              {hasNext && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNext();
+                  }}
+                  className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
+                  aria-label="Next video"
+                >
+                  <SkipForward className="w-4 h-4 fill-current" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFullscreen();
+                }}
+                className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
+                aria-label="Fullscreen"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-4 h-4" />
+                ) : (
+                  <Maximize className="w-4 h-4" />
+                )}
               </button>
             </div>
           </div>
-        )}
 
-        {/* Screen Lock Pill */}
-        {isLocked && showControls && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsLocked(false);
-              resetHideTimer();
-            }}
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-black/85 border border-white/25 text-xs font-medium text-white animate-fade-in active:scale-95 transition"
-          >
-            <Unlock className="w-3.5 h-3.5" />
-            Tap to Unlock
-          </button>
-        )}
-
-        {/* Top Quality Pill */}
-        {!isLocked && showControls && !streamError && (
-          <div className="pointer-events-none absolute top-2.5 left-3 right-3 z-20 flex items-center justify-between animate-fade-in">
-            <span className="px-2 py-0.5 rounded-md bg-black/70 border border-white/15 text-[10px] font-mono tracking-wide text-neutral-200">
-              {selectedQuality}
-              {dataSaver ? " · SAVER" : ""}
-            </span>
-          </div>
-        )}
-
-        {/* Center Play / Seek Controls */}
-        {!isLocked && showControls && !streamError && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-8 bg-black/25 animate-fade-in">
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                seekBy(-10);
-              }}
-              className="pointer-events-auto p-2.5 rounded-full bg-black/55 border border-white/15 text-white active:scale-90 transition"
-              aria-label="Rewind 10 seconds"
-            >
-              <RotateCcw className="w-5 h-5" />
-            </button>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                togglePlay();
-              }}
-              className="pointer-events-auto w-14 h-14 rounded-full bg-white text-black flex items-center justify-center shadow-[0_0_24px_rgba(255,255,255,0.28)] active:scale-90 transition"
-              aria-label={isPlaying ? "Pause" : "Play"}
-            >
-              {isPlaying ? (
-                <Pause className="w-6 h-6 fill-current" />
-              ) : (
-                <Play className="w-6 h-6 fill-current ml-0.5" />
-              )}
-            </button>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                seekBy(10);
-              }}
-              className="pointer-events-auto p-2.5 rounded-full bg-black/55 border border-white/15 text-white active:scale-90 transition"
-              aria-label="Fast forward 10 seconds"
-            >
-              <RotateCw className="w-5 h-5" />
-            </button>
-          </div>
-        )}
-
-        {/* Bottom Scrubber & Controls */}
-        {!isLocked && showControls && !streamError && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/65 to-transparent pt-7 pb-2 px-3 space-y-1 animate-fade-in"
-          >
-            <div className="relative flex items-center h-4">
-              <div className="absolute inset-x-0 h-[3px] rounded-full bg-white/20 overflow-hidden">
-                <div
-                  className="h-full bg-white/40 transition-all duration-300"
-                  style={{ width: `${bufferedPct}%` }}
-                />
-              </div>
+          {/* Bottom Timeline Scrubber */}
+          <div className="relative flex items-center h-4">
+            <div className="absolute inset-x-0 h-[2.5px] rounded-full bg-white/25 overflow-hidden">
               <div
-                className="pointer-events-none absolute left-0 h-[3px] rounded-full bg-white"
-                style={{ width: `${progressPct}%` }}
-              />
-              <input
-                type="range"
-                min={0}
-                max={duration || 100}
-                step={0.5}
-                value={currentTime}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setCurrentTime(val);
-                  if (videoRef.current) videoRef.current.currentTime = val;
-                  resetHideTimer();
-                }}
-                className="vp-scrubber relative z-10 w-full"
+                className="h-full bg-white/45 transition-all duration-300"
+                style={{ width: `${bufferedPct}%` }}
               />
             </div>
-
-            <div className="flex items-center justify-between text-white">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={togglePlay}
-                  className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
-                  aria-label={isPlaying ? "Pause" : "Play"}
-                >
-                  {isPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-current" />
-                  )}
-                </button>
-
-                {hasNext && (
-                  <button
-                    onClick={onNext}
-                    className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
-                    aria-label="Next video"
-                  >
-                    <SkipForward className="w-4 h-4 fill-current" />
-                  </button>
-                )}
-
-                <button
-                  onClick={toggleMute}
-                  className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
-                  aria-label={isMuted ? "Unmute" : "Mute"}
-                >
-                  {isMuted ? (
-                    <VolumeX className="w-4 h-4 text-neutral-400" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
-                </button>
-
-                <span className="text-[11px] font-mono text-neutral-200 pl-1">
-                  {formatTime(currentTime)} <span className="text-neutral-500">/</span>{" "}
-                  {formatTime(duration)}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() =>
-                    setSettingsMenu((m) => (m === "closed" ? "main" : "closed"))
-                  }
-                  className={`p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition-transform duration-200 ${
-                    settingsMenu !== "closed" ? "rotate-90 bg-white/15" : ""
-                  }`}
-                  aria-label="Player settings"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-
-                <button
-                  onClick={toggleFullscreen}
-                  className="p-1.5 rounded-full hover:bg-white/15 active:scale-90 transition"
-                  aria-label="Fullscreen"
-                >
-                  {isFullscreen ? (
-                    <Minimize className="w-4 h-4" />
-                  ) : (
-                    <Maximize className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
+            <div
+              className="pointer-events-none absolute left-0 h-[2.5px] rounded-full bg-white"
+              style={{ width: `${progressPct}%` }}
+            />
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={0.5}
+              value={currentTime}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setCurrentTime(val);
+                if (videoRef.current) videoRef.current.currentTime = val;
+                resetHideTimer();
+              }}
+              className="vp-scrubber relative z-10 w-full"
+            />
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Monochrome Mobile Bottom Sheet for Settings */}
+      {/* Settings Sheet (Rendered INSIDE containerRef so it works in Fullscreen too) */}
       {settingsMenu !== "closed" && (
         <div
-          onClick={() => setSettingsMenu("closed")}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end justify-center animate-fade-in"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSettingsMenu("closed");
+          }}
+          className={`${
+            isFullscreen ? "absolute" : "fixed"
+          } inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-end justify-center animate-fade-in`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[430px] rounded-t-3xl bg-[#111111] border-t border-x border-white/15 pb-7 pt-2 text-sm text-white max-h-[78dvh] overflow-y-auto animate-sheet-up"
+            className={`w-full ${
+              isFullscreen ? "max-w-sm rounded-2xl mb-3" : "max-w-[430px] rounded-t-2xl"
+            } bg-[#141414] border border-white/15 pb-4 pt-2 text-[13px] text-white max-h-[75%] overflow-y-auto overscroll-contain animate-sheet-up`}
           >
-            <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-2" />
+            <div className="w-9 h-1 rounded-full bg-white/20 mx-auto mb-1.5" />
 
             {settingsMenu === "main" && (
               <div>
-                <div className="flex items-center justify-between px-5 py-2.5 border-b border-white/10">
-                  <span className="text-xs font-semibold uppercase tracking-widest text-neutral-400">
-                    Playback Settings
+                <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Settings
                   </span>
                   <button
+                    type="button"
                     onClick={() => setSettingsMenu("closed")}
-                    className="p-1 rounded-full bg-white/10 text-neutral-300 active:scale-90 transition"
+                    className="p-1 rounded-full hover:bg-white/10 text-neutral-300"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setSettingsMenu("quality")}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
                 >
                   <span className="flex items-center gap-3">
                     <SlidersHorizontal className="w-4 h-4 text-neutral-400" />
@@ -647,13 +697,14 @@ export default function VideoPlayer({
                   </span>
                   <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
                     {selectedQuality}
-                    <ChevronRight className="w-4 h-4" />
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setSettingsMenu("speed")}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
                 >
                   <span className="flex items-center gap-3">
                     <Gauge className="w-4 h-4 text-neutral-400" />
@@ -661,25 +712,26 @@ export default function VideoPlayer({
                   </span>
                   <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
                     {playbackRate === 1 ? "Normal" : `${playbackRate}x`}
-                    <ChevronRight className="w-4 h-4" />
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleDataSaverSwitch}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
                 >
                   <span className="flex items-center gap-3">
                     <Wifi className="w-4 h-4 text-neutral-400" />
                     <span className="text-left">
                       <span className="block">Data Saver</span>
-                      <span className="block text-[11px] text-neutral-500">
-                        Forces 240p &amp; disables preloading
+                      <span className="block text-[10px] text-neutral-500">
+                        240p · No preloading
                       </span>
                     </span>
                   </span>
                   <span
-                    className={`w-10 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                    className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
                       dataSaver ? "bg-white justify-end" : "bg-neutral-700 justify-start"
                     }`}
                   >
@@ -692,18 +744,18 @@ export default function VideoPlayer({
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setIsLocked(true);
                     setShowControls(false);
                     setSettingsMenu("closed");
                   }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 border-t border-white/10 hover:bg-white/5 active:bg-white/10 transition"
+                  className="w-full flex items-center justify-between px-4 py-3 border-t border-white/10 hover:bg-white/5 active:bg-white/10 transition"
                 >
                   <span className="flex items-center gap-3">
                     <Lock className="w-4 h-4 text-neutral-400" />
                     <span>Lock screen</span>
                   </span>
-                  <span className="text-neutral-500 text-xs">Tap</span>
                 </button>
               </div>
             )}
@@ -711,8 +763,9 @@ export default function VideoPlayer({
             {settingsMenu === "quality" && (
               <div>
                 <button
+                  type="button"
                   onClick={() => setSettingsMenu("main")}
-                  className="w-full flex items-center gap-2 px-4 py-3 border-b border-white/10 text-sm font-semibold hover:bg-white/5"
+                  className="w-full flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Quality
@@ -722,16 +775,17 @@ export default function VideoPlayer({
                   const available = opt.variant !== null;
                   return (
                     <button
+                      type="button"
                       key={opt.label}
                       disabled={!available}
                       onClick={() => selectQuality(opt)}
-                      className={`w-full flex items-center justify-between px-5 py-3.5 text-left transition ${
+                      className={`w-full flex items-center justify-between px-4 py-2.5 text-left transition ${
                         available
                           ? "hover:bg-white/5 active:bg-white/10"
                           : "opacity-35 cursor-not-allowed"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2">
                         <span
                           className={
                             isSelected ? "text-white font-semibold" : "text-neutral-300"
@@ -745,12 +799,12 @@ export default function VideoPlayer({
                           </span>
                         )}
                         {opt.variant && opt.variant.sizeBytes > 0 && (
-                          <span className="text-[11px] font-mono text-neutral-500">
+                          <span className="text-[10px] font-mono text-neutral-500">
                             {formatBytes(opt.variant.sizeBytes)}
                           </span>
                         )}
                       </div>
-                      {isSelected && <Check className="w-4 h-4 text-white" />}
+                      {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
                     </button>
                   );
                 })}
@@ -760,8 +814,9 @@ export default function VideoPlayer({
             {settingsMenu === "speed" && (
               <div>
                 <button
+                  type="button"
                   onClick={() => setSettingsMenu("main")}
-                  className="w-full flex items-center gap-2 px-4 py-3 border-b border-white/10 text-sm font-semibold hover:bg-white/5"
+                  className="w-full flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Playback speed
@@ -770,9 +825,10 @@ export default function VideoPlayer({
                   const isSelected = playbackRate === rate;
                   return (
                     <button
+                      type="button"
                       key={rate}
                       onClick={() => selectSpeed(rate)}
-                      className="w-full flex items-center justify-between px-5 py-3 hover:bg-white/5 active:bg-white/10 transition"
+                      className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-white/5 active:bg-white/10 transition"
                     >
                       <span
                         className={
@@ -781,7 +837,7 @@ export default function VideoPlayer({
                       >
                         {rate === 1 ? "Normal" : `${rate}x`}
                       </span>
-                      {isSelected && <Check className="w-4 h-4 text-white" />}
+                      {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
                     </button>
                   );
                 })}
@@ -790,6 +846,6 @@ export default function VideoPlayer({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
