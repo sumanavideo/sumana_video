@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   Play,
   Pause,
@@ -66,6 +67,7 @@ export default function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsOpenedAtRef = useRef<number>(0);
   const lastTapRef = useRef<{ time: number; side: "left" | "right" | "center" }>({
     time: 0,
     side: "center",
@@ -131,6 +133,56 @@ export default function VideoPlayer({
     label: string;
   } | null>(null);
 
+  // Synced refs prevent stale closures during rapid touch events
+  const showControlsRef = useRef(showControls);
+  const isPlayingRef = useRef(isPlaying);
+  const settingsMenuRef = useRef(settingsMenu);
+
+  useEffect(() => {
+    showControlsRef.current = showControls;
+  }, [showControls]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    settingsMenuRef.current = settingsMenu;
+  }, [settingsMenu]);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPendingTap = useCallback(() => {
+    if (tapTimerRef.current) {
+      clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
+  }, []);
+
+  const showAndScheduleHide = useCallback(() => {
+    clearHideTimer();
+    setShowControls(true);
+    if (isPlayingRef.current && settingsMenuRef.current === "closed") {
+      hideTimerRef.current = setTimeout(() => {
+        if (settingsMenuRef.current === "closed" && isPlayingRef.current) {
+          setShowControls(false);
+        }
+      }, 3500);
+    }
+  }, [clearHideTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+      clearPendingTap();
+    };
+  }, [clearHideTimer, clearPendingTap]);
+
   useEffect(() => {
     const resolved = resolveVariantForTier(dataSaver ? "240p" : "360p");
     setSelectedQuality(resolved.label);
@@ -142,6 +194,7 @@ export default function VideoPlayer({
     setDuration(video.durationMs ? video.durationMs / 1000 : 0);
     setSettingsMenu("closed");
     setIsLocked(false);
+    setShowControls(true);
 
     const saved = Number(localStorage.getItem(`vp_pos_${video.key}`) || 0);
     pendingSeekRef.current = { time: saved > 3 ? saved : 0, rate: playbackRate, play: true };
@@ -168,24 +221,25 @@ export default function VideoPlayer({
     };
   }, []);
 
-  const resetHideTimer = useCallback(() => {
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    setShowControls(true);
-    if (isPlaying && settingsMenu === "closed") {
-      hideTimerRef.current = setTimeout(() => setShowControls(false), 2600);
-    }
-  }, [isPlaying, settingsMenu]);
-
+  // Pause auto-hide whenever paused or while Settings is open
   useEffect(() => {
-    if (isPlaying && settingsMenu === "closed") {
-      hideTimerRef.current = setTimeout(() => setShowControls(false), 2600);
+    clearHideTimer();
+    if (settingsMenu !== "closed") {
+      clearPendingTap();
+      setShowControls(true);
+      return;
+    }
+    if (isPlaying) {
+      hideTimerRef.current = setTimeout(() => {
+        if (settingsMenuRef.current === "closed" && isPlayingRef.current) {
+          setShowControls(false);
+        }
+      }, 3500);
     } else {
       setShowControls(true);
     }
-    return () => {
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    };
-  }, [isPlaying, settingsMenu]);
+    return () => clearHideTimer();
+  }, [isPlaying, settingsMenu, clearHideTimer, clearPendingTap]);
 
   const switchQualityTier = useCallback(
     (tierLabel: string) => {
@@ -208,15 +262,17 @@ export default function VideoPlayer({
   );
 
   const togglePlay = useCallback(() => {
+    clearPendingTap();
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) el.play().catch(() => {});
     else el.pause();
-    resetHideTimer();
-  }, [resetHideTimer]);
+    showAndScheduleHide();
+  }, [clearPendingTap, showAndScheduleHide]);
 
   const seekBy = useCallback(
     (delta: number) => {
+      clearPendingTap();
       const el = videoRef.current;
       if (!el) return;
       const target = Math.max(0, Math.min(el.duration || duration, el.currentTime + delta));
@@ -228,20 +284,22 @@ export default function VideoPlayer({
         label: `${Math.abs(delta)}s`,
       });
       setTimeout(() => setSeekRipple(null), 450);
-      resetHideTimer();
+      showAndScheduleHide();
     },
-    [duration, resetHideTimer]
+    [duration, clearPendingTap, showAndScheduleHide]
   );
 
   const toggleMute = useCallback(() => {
+    clearPendingTap();
     const el = videoRef.current;
     if (!el) return;
     el.muted = !el.muted;
     setIsMuted(el.muted);
-    resetHideTimer();
-  }, [resetHideTimer]);
+    showAndScheduleHide();
+  }, [clearPendingTap, showAndScheduleHide]);
 
   const toggleFullscreen = useCallback(async () => {
+    clearPendingTap();
     const node = containerRef.current as
       | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> })
       | null;
@@ -285,7 +343,7 @@ export default function VideoPlayer({
         videoEl.webkitEnterFullscreen();
       }
     }
-  }, []);
+  }, [clearPendingTap]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -313,13 +371,30 @@ export default function VideoPlayer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [togglePlay, seekBy, toggleMute, toggleFullscreen]);
 
+  const handleOpenSettings = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    clearPendingTap();
+    clearHideTimer();
+    settingsOpenedAtRef.current = Date.now();
+    setShowControls(true);
+    setSettingsMenu((m) => (m === "closed" ? "main" : "closed"));
+  };
+
+  const handleCloseSettings = () => {
+    setSettingsMenu("closed");
+    showAndScheduleHide();
+  };
+
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (settingsMenu !== "closed") {
-      setSettingsMenu("closed");
-      return;
-    }
+    if (settingsMenuRef.current !== "closed") return;
+
     if (isLocked) {
-      setShowControls((prev) => !prev);
+      if (showControlsRef.current) {
+        clearHideTimer();
+        setShowControls(false);
+      } else {
+        showAndScheduleHide();
+      }
       return;
     }
 
@@ -329,28 +404,47 @@ export default function VideoPlayer({
       ratio < 0.3 ? "left" : ratio > 0.7 ? "right" : "center";
     const now = Date.now();
 
+    // Double-tap left/right seeks ±10s
     if (
-      now - lastTapRef.current.time < 260 &&
+      now - lastTapRef.current.time < 280 &&
       lastTapRef.current.side === side &&
       side !== "center"
     ) {
-      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+      clearPendingTap();
       lastTapRef.current = { time: 0, side: "center" };
       seekBy(side === "left" ? -10 : 10);
       return;
     }
 
     lastTapRef.current = { time: now, side };
-    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
-    tapTimerRef.current = setTimeout(() => {
-      setShowControls((prev) => !prev);
-    }, 200);
+
+    // When hidden, show controls immediately on tap without flipping back off
+    if (!showControlsRef.current) {
+      clearPendingTap();
+      showAndScheduleHide();
+      return;
+    }
+
+    // When visible, center tap hides immediately; side tap waits 250ms for double-tap seek
+    if (side === "center") {
+      clearPendingTap();
+      clearHideTimer();
+      setShowControls(false);
+    } else {
+      clearPendingTap();
+      tapTimerRef.current = setTimeout(() => {
+        if (settingsMenuRef.current === "closed") {
+          clearHideTimer();
+          setShowControls(false);
+        }
+      }, 250);
+    }
   };
 
   const selectSpeed = (rate: number) => {
     setPlaybackRate(rate);
     if (videoRef.current) videoRef.current.playbackRate = rate;
-    setSettingsMenu("closed");
+    handleCloseSettings();
   };
 
   const selectQuality = (option: QualityOption) => {
@@ -358,22 +452,226 @@ export default function VideoPlayer({
     if (option.label === "240p" && !dataSaver) onToggleDataSaver(true);
     if (option.label !== "240p" && dataSaver) onToggleDataSaver(false);
     switchQualityTier(option.label);
-    setSettingsMenu("closed");
+    handleCloseSettings();
   };
 
   const handleDataSaverSwitch = () => {
     const next = !dataSaver;
     onToggleDataSaver(next);
     switchQualityTier(next ? "240p" : "360p");
-    setSettingsMenu("closed");
   };
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  const settingsSheet =
+    settingsMenu !== "closed" ? (
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.target !== e.currentTarget) return;
+          if (Date.now() - settingsOpenedAtRef.current < 350) return;
+          handleCloseSettings();
+        }}
+        className={`${
+          isFullscreen ? "absolute" : "fixed"
+        } inset-0 z-[9999] bg-black/75 backdrop-blur-[2px] flex items-end justify-center animate-fade-in`}
+      >
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`w-full ${
+            isFullscreen ? "max-w-sm rounded-2xl mb-3" : "max-w-[430px] rounded-t-2xl"
+          } bg-[#141414] border border-white/15 pb-5 pt-2 text-[13px] text-white max-h-[78dvh] overflow-y-auto overscroll-contain touch-pan-y animate-sheet-up`}
+        >
+          <div className="w-9 h-1 rounded-full bg-white/20 mx-auto mb-1.5" />
+
+          {settingsMenu === "main" && (
+            <div>
+              <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Settings
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCloseSettings}
+                  className="p-1.5 rounded-full hover:bg-white/10 text-neutral-300"
+                  aria-label="Close settings"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSettingsMenu("quality")}
+                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+              >
+                <span className="flex items-center gap-3">
+                  <SlidersHorizontal className="w-4 h-4 text-neutral-400" />
+                  <span>Quality</span>
+                </span>
+                <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
+                  {selectedQuality}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsMenu("speed")}
+                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+              >
+                <span className="flex items-center gap-3">
+                  <Gauge className="w-4 h-4 text-neutral-400" />
+                  <span>Playback speed</span>
+                </span>
+                <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
+                  {playbackRate === 1 ? "Normal" : `${playbackRate}x`}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDataSaverSwitch}
+                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/5 active:bg-white/10 transition"
+              >
+                <span className="flex items-center gap-3">
+                  <Wifi className="w-4 h-4 text-neutral-400" />
+                  <span className="text-left">
+                    <span className="block">Data Saver</span>
+                    <span className="block text-[10px] text-neutral-500">
+                      240p · No preloading
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                    dataSaver ? "bg-white justify-end" : "bg-neutral-700 justify-start"
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full transition-colors ${
+                      dataSaver ? "bg-black" : "bg-neutral-300"
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLocked(true);
+                  setSettingsMenu("closed");
+                  clearHideTimer();
+                  setShowControls(false);
+                }}
+                className="w-full flex items-center justify-between px-4 py-3.5 border-t border-white/10 hover:bg-white/5 active:bg-white/10 transition"
+              >
+                <span className="flex items-center gap-3">
+                  <Lock className="w-4 h-4 text-neutral-400" />
+                  <span>Lock screen</span>
+                </span>
+              </button>
+            </div>
+          )}
+
+          {settingsMenu === "quality" && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setSettingsMenu("main")}
+                className="w-full flex items-center gap-1.5 px-3.5 py-3 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Quality
+              </button>
+              {qualityOptions.map((opt) => {
+                const isSelected = selectedQuality === opt.label;
+                const available = opt.variant !== null;
+                return (
+                  <button
+                    type="button"
+                    key={opt.label}
+                    disabled={!available}
+                    onClick={() => selectQuality(opt)}
+                    className={`w-full flex items-center justify-between px-4 py-3 text-left transition ${
+                      available
+                        ? "hover:bg-white/5 active:bg-white/10"
+                        : "opacity-35 cursor-not-allowed"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={
+                          isSelected ? "text-white font-semibold" : "text-neutral-300"
+                        }
+                      >
+                        {opt.label}
+                      </span>
+                      {opt.label === "360p" && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-neutral-300">
+                          Default
+                        </span>
+                      )}
+                      {opt.variant && opt.variant.sizeBytes > 0 && (
+                        <span className="text-[10px] font-mono text-neutral-500">
+                          {formatBytes(opt.variant.sizeBytes)}
+                        </span>
+                      )}
+                    </div>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {settingsMenu === "speed" && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setSettingsMenu("main")}
+                className="w-full flex items-center gap-1.5 px-3.5 py-3 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Playback speed
+              </button>
+              {SPEED_OPTIONS.map((rate) => {
+                const isSelected = playbackRate === rate;
+                return (
+                  <button
+                    type="button"
+                    key={rate}
+                    onClick={() => selectSpeed(rate)}
+                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
+                  >
+                    <span
+                      className={
+                        isSelected ? "text-white font-semibold" : "text-neutral-300"
+                      }
+                    >
+                      {rate === 1 ? "Normal" : `${rate}x`}
+                    </span>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    ) : null;
+
   return (
     <div
       ref={containerRef}
-      onMouseMove={resetHideTimer}
+      onPointerMove={(e) => {
+        if (e.pointerType === "mouse" && settingsMenuRef.current === "closed") {
+          showAndScheduleHide();
+        }
+      }}
       className={`relative bg-black overflow-hidden select-none ${
         isFullscreen ? "w-screen h-screen" : "w-full aspect-video"
       }`}
@@ -477,10 +775,14 @@ export default function VideoPlayer({
       {isLocked && showControls && (
         <button
           type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            clearPendingTap();
+          }}
           onClick={(e) => {
             e.stopPropagation();
             setIsLocked(false);
-            resetHideTimer();
+            showAndScheduleHide();
           }}
           className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/80 border border-white/25 text-[11px] font-medium text-white animate-fade-in active:scale-95 transition"
         >
@@ -492,6 +794,10 @@ export default function VideoPlayer({
       {/* Top Overlay */}
       {!isLocked && showControls && !streamError && (
         <div
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            clearPendingTap();
+          }}
           onClick={(e) => e.stopPropagation()}
           className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-2.5 pt-2 pb-5 bg-gradient-to-b from-black/70 to-transparent animate-fade-in"
         >
@@ -502,11 +808,13 @@ export default function VideoPlayer({
 
           <button
             type="button"
-            onClick={(e) => {
+            onPointerDown={(e) => {
               e.stopPropagation();
-              setSettingsMenu((m) => (m === "closed" ? "main" : "closed"));
+              clearPendingTap();
+              clearHideTimer();
             }}
-            className={`p-1.5 rounded-full text-white hover:bg-white/15 active:scale-90 transition-transform duration-200 ${
+            onClick={handleOpenSettings}
+            className={`p-2 rounded-full text-white hover:bg-white/15 active:scale-90 transition-transform duration-200 ${
               settingsMenu !== "closed" ? "rotate-90 bg-white/15" : ""
             }`}
             aria-label="Settings"
@@ -521,6 +829,10 @@ export default function VideoPlayer({
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-7 animate-fade-in">
           <button
             type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              clearPendingTap();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               seekBy(-10);
@@ -533,6 +845,10 @@ export default function VideoPlayer({
 
           <button
             type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              clearPendingTap();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               togglePlay();
@@ -549,6 +865,10 @@ export default function VideoPlayer({
 
           <button
             type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              clearPendingTap();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               seekBy(10);
@@ -564,6 +884,10 @@ export default function VideoPlayer({
       {/* Compact Bottom Controls & Scrubber */}
       {!isLocked && showControls && !streamError && (
         <div
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            clearPendingTap();
+          }}
           onClick={(e) => e.stopPropagation()}
           className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-6 pb-1.5 px-2.5 animate-fade-in"
         >
@@ -639,11 +963,15 @@ export default function VideoPlayer({
               max={duration || 100}
               step={0.5}
               value={currentTime}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                clearHideTimer();
+              }}
+              onPointerUp={() => showAndScheduleHide()}
               onChange={(e) => {
                 const val = Number(e.target.value);
                 setCurrentTime(val);
                 if (videoRef.current) videoRef.current.currentTime = val;
-                resetHideTimer();
               }}
               className="vp-scrubber relative z-10 w-full"
             />
@@ -651,200 +979,13 @@ export default function VideoPlayer({
         </div>
       )}
 
-      {/* Settings Sheet (Works in Portrait & Fullscreen) */}
-      {settingsMenu !== "closed" && (
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            setSettingsMenu("closed");
-          }}
-          className={`${
-            isFullscreen ? "absolute" : "fixed"
-          } inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-end justify-center animate-fade-in`}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full ${
-              isFullscreen ? "max-w-sm rounded-2xl mb-3" : "max-w-[430px] rounded-t-2xl"
-            } bg-[#141414] border border-white/15 pb-4 pt-2 text-[13px] text-white max-h-[75%] overflow-y-auto overscroll-contain animate-sheet-up`}
-          >
-            <div className="w-9 h-1 rounded-full bg-white/20 mx-auto mb-1.5" />
-
-            {settingsMenu === "main" && (
-              <div>
-                <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-                    Settings
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSettingsMenu("closed")}
-                    className="p-1 rounded-full hover:bg-white/10 text-neutral-300"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSettingsMenu("quality")}
-                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
-                >
-                  <span className="flex items-center gap-3">
-                    <SlidersHorizontal className="w-4 h-4 text-neutral-400" />
-                    <span>Quality</span>
-                  </span>
-                  <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
-                    {selectedQuality}
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSettingsMenu("speed")}
-                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
-                >
-                  <span className="flex items-center gap-3">
-                    <Gauge className="w-4 h-4 text-neutral-400" />
-                    <span>Playback speed</span>
-                  </span>
-                  <span className="flex items-center gap-1 text-neutral-400 text-xs font-mono">
-                    {playbackRate === 1 ? "Normal" : `${playbackRate}x`}
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDataSaverSwitch}
-                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 active:bg-white/10 transition"
-                >
-                  <span className="flex items-center gap-3">
-                    <Wifi className="w-4 h-4 text-neutral-400" />
-                    <span className="text-left">
-                      <span className="block">Data Saver</span>
-                      <span className="block text-[10px] text-neutral-500">
-                        240p · No preloading
-                      </span>
-                    </span>
-                  </span>
-                  <span
-                    className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
-                      dataSaver ? "bg-white justify-end" : "bg-neutral-700 justify-start"
-                    }`}
-                  >
-                    <span
-                      className={`w-4 h-4 rounded-full transition-colors ${
-                        dataSaver ? "bg-black" : "bg-neutral-300"
-                      }`}
-                    />
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsLocked(true);
-                    setShowControls(false);
-                    setSettingsMenu("closed");
-                  }}
-                  className="w-full flex items-center justify-between px-4 py-3 border-t border-white/10 hover:bg-white/5 active:bg-white/10 transition"
-                >
-                  <span className="flex items-center gap-3">
-                    <Lock className="w-4 h-4 text-neutral-400" />
-                    <span>Lock screen</span>
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {settingsMenu === "quality" && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setSettingsMenu("main")}
-                  className="w-full flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  Quality
-                </button>
-                {qualityOptions.map((opt) => {
-                  const isSelected = selectedQuality === opt.label;
-                  const available = opt.variant !== null;
-                  return (
-                    <button
-                      type="button"
-                      key={opt.label}
-                      disabled={!available}
-                      onClick={() => selectQuality(opt)}
-                      className={`w-full flex items-center justify-between px-4 py-2.5 text-left transition ${
-                        available
-                          ? "hover:bg-white/5 active:bg-white/10"
-                          : "opacity-35 cursor-not-allowed"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={
-                            isSelected ? "text-white font-semibold" : "text-neutral-300"
-                          }
-                        >
-                          {opt.label}
-                        </span>
-                        {opt.label === "360p" && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-neutral-300">
-                            Default
-                          </span>
-                        )}
-                        {opt.variant && opt.variant.sizeBytes > 0 && (
-                          <span className="text-[10px] font-mono text-neutral-500">
-                            {formatBytes(opt.variant.sizeBytes)}
-                          </span>
-                        )}
-                      </div>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {settingsMenu === "speed" && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setSettingsMenu("main")}
-                  className="w-full flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/10 text-xs font-semibold hover:bg-white/5"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  Playback speed
-                </button>
-                {SPEED_OPTIONS.map((rate) => {
-                  const isSelected = playbackRate === rate;
-                  return (
-                    <button
-                      type="button"
-                      key={rate}
-                      onClick={() => selectSpeed(rate)}
-                      className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-white/5 active:bg-white/10 transition"
-                    >
-                      <span
-                        className={
-                          isSelected ? "text-white font-semibold" : "text-neutral-300"
-                        }
-                      >
-                        {rate === 1 ? "Normal" : `${rate}x`}
-                      </span>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Settings Sheet: Inside fullscreen container when fullscreen, portaled to body otherwise */}
+      {settingsSheet &&
+        (isFullscreen
+          ? settingsSheet
+          : typeof document !== "undefined"
+            ? createPortal(settingsSheet, document.body)
+            : null)}
     </div>
   );
 }
