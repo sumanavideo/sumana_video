@@ -53,7 +53,7 @@ body {
   background: #ffffff;
 }
 
-/* Safe Animations (no lingering transforms on scroll containers) */
+/* Safe Animations */
 @keyframes fadeUp {
   from {
     opacity: 0;
